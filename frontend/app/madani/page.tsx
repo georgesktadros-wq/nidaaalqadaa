@@ -1,0 +1,35 @@
+import Link from "next/link";
+
+export default function MadaniPage() {
+  return (
+    <main style={{ padding: "40px", fontFamily: "Arial" }}>
+
+      <Link href="/ahwal">
+        <button style={{ padding: "8px 16px", fontSize: "14px", marginBottom: "20px" }}>
+          ← رجوع — Retour — Back
+        </button>
+      </Link>
+
+      <h1>
+        مدني<br />
+        État Civil<br />
+        Civil Status
+      </h1>
+
+      <p>
+        اختر القسم المدني الذي تريد الدخول إليه<br />
+        Choisissez la section civile<br />
+        Choose the civil section
+      </p>
+
+      <br />
+
+      <Link href="/bayanat-qayd">
+        <button style={{ padding: "10px 20px", fontSize: "16px" }}>
+          بيانات قيد — Données d’état civil — Civil Records
+        </button>
+      </Link>
+
+    </main>
+  );
+}
