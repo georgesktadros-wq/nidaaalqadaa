@@ -1,8 +1,17 @@
 import Link from "next/link";
+import { services } from "../../data/services";
 
 export default function BayanQaydFardiPage() {
+
+  const service = services.find(s => s.id === "bayan-qayd-fardi");
+
+  if (!service) {
+    return <div>Service not found</div>;
+  }
+
   return (
     <main style={{ padding: "40px", fontFamily: "Arial" }}>
+
       <Link href="/bayanat-qayd">
         <button style={{ padding: "8px 16px", fontSize: "14px", marginBottom: "20px" }}>
           ← رجوع — Retour — Back
@@ -10,36 +19,37 @@ export default function BayanQaydFardiPage() {
       </Link>
 
       <h1>
-        بيان قيد فردي
+        {service.title_ar}
         <br />
-        Extrait individuel d’état civil
+        {service.title_fr}
         <br />
-        Individual Civil Record
+        {service.title_en}
       </h1>
 
       <h2>خطوات المعاملة</h2>
 
       <ol>
-        <li>تحديد القلم أو المختار المختص</li>
-        <li>تقديم طلب بيان قيد فردي</li>
-        <li>دفع الرسم إذا وجد</li>
-        <li>استلام بيان القيد</li>
+        {service.steps.map((step, index) => (
+          <li key={index}>{step}</li>
+        ))}
       </ol>
 
       <h2>المستندات المطلوبة</h2>
 
       <ul>
-        <li>هوية لبنانية أو مستند تعريف</li>
-        <li>الطلب المخصص إذا لزم</li>
-        <li>أي مستند إضافي تطلبه الجهة المختصة</li>
+        {service.documents.map((doc, index) => (
+          <li key={index}>{doc}</li>
+        ))}
       </ul>
 
       <h2>المصدر القانوني</h2>
 
       <ul>
-        <li>قانون الأحوال الشخصية اللبناني</li>
-        <li>تعليمات المديرية العامة للأحوال الشخصية</li>
+        {service.legal_sources.map((src, index) => (
+          <li key={index}>{src}</li>
+        ))}
       </ul>
+
     </main>
   );
 }
