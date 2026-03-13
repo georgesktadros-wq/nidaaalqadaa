@@ -3,19 +3,22 @@ import Link from "next/link";
 export default function MadaniPage() {
   return (
     <main style={{ padding: "40px", fontFamily: "Arial" }}>
+      
+      <h1>Jurixa</h1>
+
       <Link href="/ahwal">
         <button style={{ padding: "8px 16px", fontSize: "14px", marginBottom: "20px" }}>
           ← رجوع — Retour — Back
         </button>
       </Link>
 
-      <h1>
+      <h2>
         مدني
         <br />
         État Civil
         <br />
         Civil Status
-      </h1>
+      </h2>
 
       <p>
         اختر القسم المدني الذي تريد الدخول إليه
@@ -51,6 +54,7 @@ export default function MadaniPage() {
           تسجيل ولادة — Enregistrement de naissance — Birth Registration
         </button>
       </Link>
+
     </main>
   );
 }
