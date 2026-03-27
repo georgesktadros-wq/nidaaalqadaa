@@ -1,0 +1,913 @@
+"use client"
+
+import Link from "next/link"
+import dynamic from "next/dynamic"
+import { useEffect, useMemo, useState } from "react"
+import { useSearchParams } from "next/navigation"
+import { buildN1Pdf } from "@/lib/forms/n1Pdf"
+import { n1Template } from "@/lib/forms/templates/n1Template"
+import { getValueByPath } from "@/lib/forms/template-engine/getValueByPath"
+import { TemplateOverlay } from "@/components/forms/TemplateOverlay"
+
+const PdfDocument = dynamic(
+  async () => {
+    const mod = await import("react-pdf")
+    mod.pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+      "pdfjs-dist/build/pdf.worker.min.mjs",
+      import.meta.url
+    ).toString()
+    return mod.Document
+  },
+  { ssr: false }
+)
+
+const PdfPage = dynamic(
+  async () => {
+    const mod = await import("react-pdf")
+    return mod.Page
+  },
+  { ssr: false }
+)
+
+type DraftState = {
+  meta: {
+    fileNumber: string
+    year: string
+    governorate: string
+    registrationNumber: string
+    registrationDate: string
+    deceasedDisplayName: string
+    region: string
+    deathDateHeader: string
+    declarationType: "أساسي" | "إضافي"
+  }
+  deceased: {
+    firstName: string
+    lastName: string
+    fatherName: string
+    motherName: string
+    gender: "ذكر" | "أنثى" | ""
+    nationality: string
+    birthDate: string
+    birthPlace: string
+    registryNumber: string
+    registryPlace: string
+    identityNumber: string
+    occupation: string
+    residenceBeforeDeath: string
+    dateOfDeath: string
+    placeOfDeath: string
+  }
+  declarant: {
+    firstName: string
+    lastName: string
+    fatherName: string
+    motherName: string
+    governorate: string
+    district: string
+    area: string
+    neighborhood: string
+    street: string
+    building: string
+    floor: string
+    cadastralArea: string
+    propertyNumber: string
+    sectionNumber: string
+    phone: string
+    principalName: string
+    proxyIssuer: string
+    proxyNumber: string
+    proxyDate: string
+  }
+}
+
+type EditorSection = "meta" | "deceased" | "declarant"
+
+const INITIAL_DRAFT: DraftState = {
+  meta: {
+    fileNumber: "",
+    year: "",
+    governorate: "",
+    registrationNumber: "",
+    registrationDate: "",
+    deceasedDisplayName: "",
+    region: "",
+    deathDateHeader: "",
+    declarationType: "أساسي",
+  },
+  deceased: {
+    firstName: "",
+    lastName: "",
+    fatherName: "",
+    motherName: "",
+    gender: "",
+    nationality: "لبناني",
+    birthDate: "",
+    birthPlace: "",
+    registryNumber: "",
+    registryPlace: "",
+    identityNumber: "",
+    occupation: "",
+    residenceBeforeDeath: "",
+    dateOfDeath: "",
+    placeOfDeath: "",
+  },
+  declarant: {
+    firstName: "",
+    lastName: "",
+    fatherName: "",
+    motherName: "",
+    governorate: "",
+    district: "",
+    area: "",
+    neighborhood: "",
+    street: "",
+    building: "",
+    floor: "",
+    cadastralArea: "",
+    propertyNumber: "",
+    sectionNumber: "",
+    phone: "",
+    principalName: "",
+    proxyIssuer: "",
+    proxyNumber: "",
+    proxyDate: "",
+  },
+}
+
+const WORKFLOW_STAGES = [
+  "تجهيز المستندات الأولية",
+  "التصريح للمالية",
+  "تدقيق المالية ودفع الرسوم",
+  "المحكمة الشرعية",
+  "المحكمة المدنية",
+  "الدوائر العقارية",
+]
+
+const N1_DRAFT_STORAGE_KEY = "nidaaalqadaa-n1-first-part-draft-v2"
+const MIN_DATE = "1900-01-01"
+const N1_TEMPLATE_PDF_PATH = "/forms/n1/n1-template.pdf"
+
+function safeDecode(value: string) {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+function matchesInheritance(values: Array<string | null | undefined>) {
+  const normalized = values
+    .filter(Boolean)
+    .map((value) => safeDecode(String(value)).trim().toLowerCase())
+
+  const keywords = [
+    "انتقال حصص إرثية",
+    "انتقال حصص ارثية",
+    "inheritance",
+    "inheritance-transfer",
+    "inheritance-share-transfer",
+    "transfer of inherited shares",
+    "devolution",
+  ]
+
+  return normalized.some((value) =>
+    keywords.some((keyword) => value.includes(keyword.toLowerCase()))
+  )
+}
+
+function normalizeDraft(raw: unknown): DraftState {
+  const parsed = typeof raw === "object" && raw !== null ? raw : {}
+
+  const meta =
+    "meta" in parsed && typeof parsed.meta === "object" && parsed.meta !== null
+      ? parsed.meta
+      : {}
+
+  const deceased =
+    "deceased" in parsed &&
+    typeof parsed.deceased === "object" &&
+    parsed.deceased !== null
+      ? parsed.deceased
+      : {}
+
+  const declarant =
+    "declarant" in parsed &&
+    typeof parsed.declarant === "object" &&
+    parsed.declarant !== null
+      ? parsed.declarant
+      : {}
+
+  return {
+    meta: {
+      ...INITIAL_DRAFT.meta,
+      ...meta,
+      declarationType:
+        meta &&
+        "declarationType" in meta &&
+        (meta.declarationType === "أساسي" || meta.declarationType === "إضافي")
+          ? meta.declarationType
+          : INITIAL_DRAFT.meta.declarationType,
+    },
+    deceased: {
+      ...INITIAL_DRAFT.deceased,
+      ...deceased,
+      gender:
+        deceased &&
+        "gender" in deceased &&
+        (deceased.gender === "ذكر" ||
+          deceased.gender === "أنثى" ||
+          deceased.gender === "")
+          ? deceased.gender
+          : INITIAL_DRAFT.deceased.gender,
+    },
+    declarant: {
+      ...INITIAL_DRAFT.declarant,
+      ...declarant,
+    },
+  }
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+  placeholder,
+  required = false,
+  type = "text",
+  dir = "rtl",
+  min,
+}: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  placeholder?: string
+  required?: boolean
+  type?: React.HTMLInputTypeAttribute
+  dir?: "rtl" | "ltr"
+  min?: string
+}) {
+  return (
+    <label className="flex flex-col gap-2">
+      <span className="text-sm font-semibold text-[#2f4639]">
+        {label}
+        {required ? <span className="mr-1 text-red-600">*</span> : null}
+      </span>
+      <input
+        dir={dir}
+        type={type}
+        min={min}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        className="h-12 rounded-2xl border border-[#cfd8d2] bg-[#fcfdfc] px-4 text-sm text-[#24372c] outline-none transition placeholder:text-[#97a39d] focus:border-[#354f40] focus:bg-white focus:ring-2 focus:ring-[#d8e2db]"
+      />
+    </label>
+  )
+}
+
+function SectionHeader({
+  title,
+  subtitle,
+}: {
+  title: string
+  subtitle: string
+}) {
+  return (
+    <div className="mb-4 flex flex-col gap-1">
+      <h2 className="text-xl font-bold text-[#2f4639]">{title}</h2>
+      <p className="text-sm leading-6 text-[#627067]">{subtitle}</p>
+    </div>
+  )
+}
+
+function ChipButton({
+  active,
+  onClick,
+  label,
+}: {
+  active: boolean
+  onClick: () => void
+  label: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-2xl px-4 py-2.5 text-sm font-semibold transition ${
+        active
+          ? "bg-[#354f40] text-white shadow-sm"
+          : "border border-[#d8dfdb] bg-[#f6f8f7] text-[#354f40] hover:bg-[#eef3f0]"
+      }`}
+    >
+      {label}
+    </button>
+  )
+}
+
+export default function NewMatterPage() {
+  const searchParams = useSearchParams()
+  const [draft, setDraft] = useState<DraftState>(INITIAL_DRAFT)
+  const [hasLoadedDraft, setHasLoadedDraft] = useState(false)
+  const [saveMessage, setSaveMessage] = useState("")
+  const [pdfError, setPdfError] = useState("")
+  const [pdfPages, setPdfPages] = useState(0)
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false)
+  const [activeSection, setActiveSection] = useState<EditorSection>("meta")
+  const [selectedPreviewFieldId, setSelectedPreviewFieldId] = useState<string | null>("deceased-display-name")\n  const [previewFieldOverrides, setPreviewFieldOverrides] = useState({
+    deceasedDisplayName: { x: 215, y: 163, width: 190, fontSize: 13 },
+    region: { x: 215, y: 214, width: 190, fontSize: 11 },
+    deathDateHeader: { x: 215, y: 263, width: 190, fontSize: 11 },
+  })
+
+  const adjustPreviewField = (
+    fieldName: "deceasedDisplayName" | "region" | "deathDateHeader",
+    property: "x" | "y" | "width" | "fontSize",
+    delta: number
+  ) => {
+    setPreviewFieldOverrides((current) => ({
+      ...current,
+      [fieldName]: {
+        ...current[fieldName],
+        [property]: current[fieldName][property] + delta,
+      },
+    }))
+  }
+
+  const selectedServiceLabel = useMemo(() => {
+    const rawValue =
+      searchParams.get("serviceTitle") ||
+      searchParams.get("serviceName") ||
+      searchParams.get("service") ||
+      searchParams.get("title") ||
+      "انتقال حصص إرثية"
+
+    return safeDecode(rawValue)
+  }, [searchParams])
+
+  const isInheritanceTransfer = useMemo(() => {
+    if (!searchParams.toString()) return true
+
+    return matchesInheritance([
+      searchParams.get("serviceId"),
+      searchParams.get("serviceSlug"),
+      searchParams.get("serviceTitle"),
+      searchParams.get("serviceName"),
+      searchParams.get("service"),
+      searchParams.get("title"),
+    ])
+  }, [searchParams])
+
+  const activePdfPage: 1 | 2 = activeSection === "meta" ? 1 : 2
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+
+    const rawDraft = window.localStorage.getItem(N1_DRAFT_STORAGE_KEY)
+
+    if (!rawDraft) {
+      setHasLoadedDraft(true)
+      return
+    }
+
+    try {
+      const parsedDraft = JSON.parse(rawDraft)
+      setDraft(normalizeDraft(parsedDraft))
+      setSaveMessage("تم تحميل المسودة المحفوظة")
+    } catch {
+      window.localStorage.removeItem(N1_DRAFT_STORAGE_KEY)
+    } finally {
+      setHasLoadedDraft(true)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!hasLoadedDraft || typeof window === "undefined") return
+    window.localStorage.setItem(N1_DRAFT_STORAGE_KEY, JSON.stringify(draft))
+    setSaveMessage("تم حفظ المسودة محليًا")
+  }, [draft, hasLoadedDraft])
+
+  const updateMeta = (field: keyof DraftState["meta"], value: string) => {
+    setDraft((current) => ({
+      ...current,
+      meta: {
+        ...current.meta,
+        [field]: value,
+      },
+    }))
+  }
+
+  const updateDeceased = (
+    field: keyof DraftState["deceased"],
+    value: string
+  ) => {
+    setDraft((current) => ({
+      ...current,
+      deceased: {
+        ...current.deceased,
+        [field]: value,
+      },
+    }))
+  }
+
+  const updateDeclarant = (
+    field: keyof DraftState["declarant"],
+    value: string
+  ) => {
+    setDraft((current) => ({
+      ...current,
+      declarant: {
+        ...current.declarant,
+        [field]: value,
+      },
+    }))
+  }
+
+  const resetDraft = () => {
+    setDraft(INITIAL_DRAFT)
+
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem(N1_DRAFT_STORAGE_KEY)
+    }
+
+    setSaveMessage("تم حذف المسودة المحلية")
+  }
+
+  const handlePrintOfficialTemplate = () => {
+    if (typeof window === "undefined") return
+    window.open(N1_TEMPLATE_PDF_PATH, "_blank", "noopener,noreferrer")
+  }
+
+  const handleGenerateFilledPdf = async () => {
+    try {
+      setIsGeneratingPdf(true)
+      setSaveMessage("")
+
+      const response = await fetch(N1_TEMPLATE_PDF_PATH)
+      if (!response.ok) {
+        throw new Error("تعذر تحميل ملف النموذج الأصلي.")
+      }
+
+      const templateBytes = await response.arrayBuffer()
+
+      const generatedBytes = await buildN1Pdf(templateBytes, {
+        meta: { ...draft.meta },
+        deceased: { ...draft.deceased },
+        declarant: { ...draft.declarant },
+      })
+
+      const blob = new Blob([generatedBytes], { type: "application/pdf" })
+      const url = window.URL.createObjectURL(blob)
+
+      const link = document.createElement("a")
+      link.href = url
+      link.download = "n1-filled-preview.pdf"
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+
+      setSaveMessage("تم توليد PDF مبدئي بنجاح")
+      window.URL.revokeObjectURL(url)
+    } catch (error) {
+      console.error(error)
+      setSaveMessage("فشل توليد ملف PDF المعبأ.")
+    } finally {
+      setIsGeneratingPdf(false)
+    }
+  }
+
+  const deceasedSectionReady = Boolean(
+    draft.deceased.firstName.trim() &&
+      draft.deceased.lastName.trim() &&
+      draft.deceased.fatherName.trim() &&
+      draft.deceased.motherName.trim() &&
+      draft.deceased.dateOfDeath.trim()
+  )
+
+  const declarantSectionReady = Boolean(
+    draft.declarant.firstName.trim() &&
+      draft.declarant.lastName.trim() &&
+      draft.declarant.phone.trim()
+  )
+
+  const metaSectionReady = Boolean(
+    draft.meta.fileNumber.trim() ||
+      draft.meta.year.trim() ||
+      draft.meta.deceasedDisplayName.trim()
+  )
+
+  const n1FirstPartReady = deceasedSectionReady && declarantSectionReady
+
+  function renderActiveForm() {
+    if (activeSection === "meta") {
+      return (
+        <section className="rounded-3xl border border-[#e3e9e6] bg-[#f9fbfa] p-5 shadow-sm">
+          <div className="mb-4 flex items-center justify-between gap-4">
+            <SectionHeader title="بيانات رأس النموذج" subtitle="فورم أساسي ومباشر." />
+            <button
+              type="button"
+              onClick={resetDraft}
+              className="rounded-2xl border border-[#cfd8d2] bg-white px-4 py-2.5 text-sm font-semibold text-[#354f40] transition hover:bg-[#f3f7f5]"
+            >
+              مسح المسودة المحلية
+            </button>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <Field label="رقم الملف" value={draft.meta.fileNumber} onChange={(value) => updateMeta("fileNumber", value)} placeholder="أدخل رقم الملف" />
+            <Field label="السنة" value={draft.meta.year} onChange={(value) => updateMeta("year", value)} placeholder="مثال: 2025" dir="ltr" />
+            <Field label="المحافظة" value={draft.meta.governorate} onChange={(value) => updateMeta("governorate", value)} placeholder="مثال: الشمال" />
+            <Field label="رقم التسجيل" value={draft.meta.registrationNumber} onChange={(value) => updateMeta("registrationNumber", value)} placeholder="أدخل رقم التسجيل" />
+            <Field label="تاريخ التسجيل" type="date" dir="ltr" min={MIN_DATE} value={draft.meta.registrationDate} onChange={(value) => updateMeta("registrationDate", value)} />
+            <Field label="المنطقة" value={draft.meta.region} onChange={(value) => updateMeta("region", value)} placeholder="أدخل المنطقة" />
+            <Field label="اسم المتوفى في الرأس" value={draft.meta.deceasedDisplayName} onChange={(value) => updateMeta("deceasedDisplayName", value)} placeholder="يمكن تركه فارغًا ليُسحب من الاسم" />
+            <Field label="تاريخ الوفاة في الرأس" type="date" dir="ltr" min={MIN_DATE} value={draft.meta.deathDateHeader} onChange={(value) => updateMeta("deathDateHeader", value)} />
+
+            <label className="flex flex-col gap-2 md:col-span-2">
+              <span className="text-sm font-semibold text-[#2f4639]">نوع التصريح</span>
+              <select
+                dir="rtl"
+                value={draft.meta.declarationType}
+                onChange={(event) =>
+                  updateMeta(
+                    "declarationType",
+                    event.target.value as DraftState["meta"]["declarationType"]
+                  )
+                }
+                className="h-12 rounded-2xl border border-[#cfd8d2] bg-[#fcfdfc] px-4 text-sm text-[#24372c] outline-none transition focus:border-[#354f40] focus:bg-white focus:ring-2 focus:ring-[#d8e2db]"
+              >
+                <option value="أساسي">أساسي</option>
+                <option value="إضافي">إضافي</option>
+              </select>
+            </label>
+          </div>
+        </section>
+      )
+    }
+
+    if (activeSection === "deceased") {
+      return (
+        <section className="rounded-3xl border border-[#e3e9e6] bg-[#f9fbfa] p-5 shadow-sm">
+          <SectionHeader title="القسم الأول: المعلومات الشخصية المتعلقة بالمتوفى" subtitle="قسم واحد ظاهر، بلا تشتيت." />
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <Field label="الاسم" required value={draft.deceased.firstName} onChange={(value) => updateDeceased("firstName", value)} placeholder="الاسم" />
+            <Field label="الشهرة" required value={draft.deceased.lastName} onChange={(value) => updateDeceased("lastName", value)} placeholder="الشهرة" />
+            <Field label="اسم الأب" required value={draft.deceased.fatherName} onChange={(value) => updateDeceased("fatherName", value)} placeholder="اسم الأب" />
+            <Field label="اسم الأم" required value={draft.deceased.motherName} onChange={(value) => updateDeceased("motherName", value)} placeholder="اسم الأم" />
+
+            <label className="flex flex-col gap-2">
+              <span className="text-sm font-semibold text-[#2f4639]">الجنس</span>
+              <select
+                dir="rtl"
+                value={draft.deceased.gender}
+                onChange={(event) =>
+                  updateDeceased(
+                    "gender",
+                    event.target.value as DraftState["deceased"]["gender"]
+                  )
+                }
+                className="h-12 rounded-2xl border border-[#cfd8d2] bg-[#fcfdfc] px-4 text-sm text-[#24372c] outline-none transition focus:border-[#354f40] focus:bg-white focus:ring-2 focus:ring-[#d8e2db]"
+              >
+                <option value="">اختر</option>
+                <option value="ذكر">ذكر</option>
+                <option value="أنثى">أنثى</option>
+              </select>
+            </label>
+
+            <Field label="الجنسية" value={draft.deceased.nationality} onChange={(value) => updateDeceased("nationality", value)} placeholder="الجنسية" />
+            <Field label="تاريخ الولادة" type="date" dir="ltr" min={MIN_DATE} value={draft.deceased.birthDate} onChange={(value) => updateDeceased("birthDate", value)} />
+            <Field label="مكان الولادة" value={draft.deceased.birthPlace} onChange={(value) => updateDeceased("birthPlace", value)} placeholder="مكان الولادة" />
+            <Field label="رقم السجل" value={draft.deceased.registryNumber} onChange={(value) => updateDeceased("registryNumber", value)} placeholder="رقم السجل" />
+            <Field label="مكان السجل" value={draft.deceased.registryPlace} onChange={(value) => updateDeceased("registryPlace", value)} placeholder="مكان السجل" />
+            <Field label="رقم بطاقة الهوية" value={draft.deceased.identityNumber} onChange={(value) => updateDeceased("identityNumber", value)} placeholder="رقم بطاقة الهوية" dir="ltr" />
+            <Field label="نوع العمل" value={draft.deceased.occupation} onChange={(value) => updateDeceased("occupation", value)} placeholder="نوع العمل" />
+            <Field label="محل السكن قبل الوفاة" value={draft.deceased.residenceBeforeDeath} onChange={(value) => updateDeceased("residenceBeforeDeath", value)} placeholder="محل السكن قبل الوفاة" />
+            <Field label="تاريخ الوفاة" required type="date" dir="ltr" min={MIN_DATE} value={draft.deceased.dateOfDeath} onChange={(value) => updateDeceased("dateOfDeath", value)} />
+            <Field label="مكان الوفاة" value={draft.deceased.placeOfDeath} onChange={(value) => updateDeceased("placeOfDeath", value)} placeholder="مكان الوفاة" />
+          </div>
+        </section>
+      )
+    }
+
+    return (
+      <section className="rounded-3xl border border-[#e3e9e6] bg-[#f9fbfa] p-5 shadow-sm">
+        <SectionHeader title="القسم الثاني: المعلومات الشخصية المتعلقة بالمصرّح" subtitle="قسم واحد ظاهر، بلا scroll مزعج." />
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <Field label="الاسم" required value={draft.declarant.firstName} onChange={(value) => updateDeclarant("firstName", value)} placeholder="الاسم" />
+          <Field label="الشهرة" required value={draft.declarant.lastName} onChange={(value) => updateDeclarant("lastName", value)} placeholder="الشهرة" />
+          <Field label="اسم الأب" value={draft.declarant.fatherName} onChange={(value) => updateDeclarant("fatherName", value)} placeholder="اسم الأب" />
+          <Field label="اسم الأم" value={draft.declarant.motherName} onChange={(value) => updateDeclarant("motherName", value)} placeholder="اسم الأم" />
+          <Field label="المحافظة" value={draft.declarant.governorate} onChange={(value) => updateDeclarant("governorate", value)} placeholder="المحافظة" />
+          <Field label="القضاء" value={draft.declarant.district} onChange={(value) => updateDeclarant("district", value)} placeholder="القضاء" />
+          <Field label="المنطقة" value={draft.declarant.area} onChange={(value) => updateDeclarant("area", value)} placeholder="المنطقة" />
+          <Field label="الحي" value={draft.declarant.neighborhood} onChange={(value) => updateDeclarant("neighborhood", value)} placeholder="الحي" />
+          <Field label="الشارع" value={draft.declarant.street} onChange={(value) => updateDeclarant("street", value)} placeholder="الشارع" />
+          <Field label="المبنى" value={draft.declarant.building} onChange={(value) => updateDeclarant("building", value)} placeholder="المبنى" />
+          <Field label="الطابق" value={draft.declarant.floor} onChange={(value) => updateDeclarant("floor", value)} placeholder="الطابق" />
+          <Field label="المنطقة العقارية" value={draft.declarant.cadastralArea} onChange={(value) => updateDeclarant("cadastralArea", value)} placeholder="المنطقة العقارية" />
+          <Field label="رقم العقار" value={draft.declarant.propertyNumber} onChange={(value) => updateDeclarant("propertyNumber", value)} placeholder="رقم العقار" />
+          <Field label="رقم القسم" value={draft.declarant.sectionNumber} onChange={(value) => updateDeclarant("sectionNumber", value)} placeholder="رقم القسم" />
+          <Field label="الهاتف" required value={draft.declarant.phone} onChange={(value) => updateDeclarant("phone", value)} placeholder="الهاتف" dir="ltr" />
+          <Field label="اسم الموكل" value={draft.declarant.principalName} onChange={(value) => updateDeclarant("principalName", value)} placeholder="في حال التصريح بالوكالة" />
+          <Field label="منظم التوكيل" value={draft.declarant.proxyIssuer} onChange={(value) => updateDeclarant("proxyIssuer", value)} placeholder="منظم التوكيل" />
+          <Field label="رقم التوكيل" value={draft.declarant.proxyNumber} onChange={(value) => updateDeclarant("proxyNumber", value)} placeholder="رقم التوكيل" />
+          <Field label="تاريخ التوكيل" type="date" dir="ltr" min={MIN_DATE} value={draft.declarant.proxyDate} onChange={(value) => updateDeclarant("proxyDate", value)} />
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <main dir="rtl" className="min-h-screen bg-white text-[#1f3128]">
+      <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 px-4 py-4 sm:px-5 lg:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold text-[#6c7c72]">Lawyer House</p>
+            <h1 className="mt-1 text-3xl font-bold text-[#2f4639]">Matter Builder</h1>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4">
+            <Link
+              href="/dashboard"
+              className="rounded-2xl border border-[#354f40] px-4 py-2.5 text-sm font-semibold text-[#354f40] transition hover:bg-[#354f40] hover:text-white"
+            >
+              العودة إلى Dashboard
+            </Link>
+
+            <Link
+              href="/lawyer-house/matters"
+              className="rounded-2xl bg-[#354f40] px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
+            >
+              عرض كل Matters
+            </Link>
+
+            <button
+              type="button"
+              onClick={handlePrintOfficialTemplate}
+              className="rounded-2xl bg-[#354f40] px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
+            >
+              طباعة النموذج الرسمي
+            </button>
+
+            <button
+              type="button"
+              onClick={handleGenerateFilledPdf}
+              disabled={isGeneratingPdf}
+              className="rounded-2xl bg-[#cabb9f] px-4 py-2.5 text-sm font-semibold text-[#24372c] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isGeneratingPdf ? "جاري توليد PDF..." : "توليد PDF معبّأ"}
+            </button>
+          </div>
+        </div>
+
+        <section className="rounded-3xl border border-[#e3e9e6] bg-[#f8fbf9] p-5 shadow-sm">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div className="max-w-3xl">
+              <p className="mb-2 text-sm font-semibold text-[#7b8a80]">الخدمة المختارة</p>
+              <h2 className="text-2xl font-bold text-[#2f4639]">{selectedServiceLabel}</h2>
+              <p className="mt-2 text-sm leading-6 text-[#627067]">
+                عدّلنا درجات البوكسات لتناسب الخلفية البيضاء بشكل أهدأ وأوضح.
+              </p>
+            </div>
+
+            <div className="flex flex-col items-start gap-2">
+              <div
+                className={`rounded-2xl px-4 py-3 text-sm font-semibold ${
+                  n1FirstPartReady
+                    ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
+                    : "border border-amber-200 bg-amber-50 text-amber-700"
+                }`}
+              >
+                {n1FirstPartReady
+                  ? "القسمان الأول والثاني مكتملان مبدئيًا"
+                  : "القسمان الأول والثاني غير مكتملين بعد"}
+              </div>
+
+              {saveMessage ? (
+                <div className="rounded-2xl border border-[#dfe6e2] bg-[#f9fbfa] px-4 py-2.5 text-sm font-semibold text-[#6a736d]">
+                  {saveMessage}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-3xl border border-[#e3e9e6] bg-[#f8fbf9] p-4 shadow-sm">
+          <div className="flex flex-wrap gap-4">
+            <ChipButton
+              active={activeSection === "meta"}
+              onClick={() => setActiveSection("meta")}
+              label={`بيانات الرأس${metaSectionReady ? " • فيه بيانات" : ""}`}
+            />
+            <ChipButton
+              active={activeSection === "deceased"}
+              onClick={() => setActiveSection("deceased")}
+              label={`المتوفى${deceasedSectionReady ? " • مكتمل" : ""}`}
+            />
+            <ChipButton
+              active={activeSection === "declarant"}
+              onClick={() => setActiveSection("declarant")}
+              label={`المصرّح${declarantSectionReady ? " • مكتمل" : ""}`}
+            />
+          </div>
+        </section>
+
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_630px]">
+          <div>{renderActiveForm()}</div>
+
+          <section className="rounded-3xl border border-[#e3e9e6] bg-[#f9fbfa] p-4 shadow-sm">
+            <SectionHeader
+              title="المرجع الرسمي للنموذج"
+              subtitle={`القسم الحالي مرتبط تلقائيًا بالصفحة ${activePdfPage}.`}
+            />
+
+            <div className="mb-3 flex flex-wrap gap-4">
+              <a
+                href={N1_TEMPLATE_PDF_PATH}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-2xl bg-[#354f40] px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
+              >
+                فتح النموذج الرسمي
+              </a>
+
+              <button
+                type="button"
+                onClick={handlePrintOfficialTemplate}
+                className="rounded-2xl border border-[#cfd8d2] bg-white px-4 py-2.5 text-sm font-semibold text-[#354f40] transition hover:bg-[#f3f7f5]"
+              >
+                طباعة النموذج الرسمي الآن
+              </button>
+            </div>
+
+            <div className="grid gap-3 xl:grid-cols-[260px_minmax(0,1fr)]">
+              <div className="rounded-3xl border border-[#dfe6e2] bg-white p-4 xl:sticky xl:top-4 h-fit">
+                <p className="mb-3 text-sm font-bold text-[#2f4639]">Calibration Panel</p>
+
+                {[
+                  { key: "deceasedDisplayName", label: "اسم المتوفى" },
+                  { key: "region", label: "المنطقة" },
+                  { key: "deathDateHeader", label: "تاريخ الوفاة" },
+                ].map((item) => (
+                  <div key={item.key} className="mb-3 rounded-2xl border border-[#e3e9e6] bg-[#f9fbfa] p-3 last:mb-0">
+                    <p className="mb-2 text-sm font-semibold text-[#2f4639]">{item.label}</p>
+
+                    <div className="grid gap-2">
+                      {(["x", "y", "width", "fontSize"] as const).map((prop) => (
+                        <div key={prop} className="rounded-2xl border border-[#dfe6e2] bg-white p-2">
+                          <div className="mb-2 flex items-center justify-between">
+                            <span className="text-xs font-semibold text-[#6a736d]">{prop}</span>
+                            <span className="text-xs font-bold text-[#2f4639]">
+                              {previewFieldOverrides[item.key as keyof typeof previewFieldOverrides][prop]}
+                            </span>
+                          </div>
+
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                adjustPreviewField(
+                                  item.key as "deceasedDisplayName" | "region" | "deathDateHeader",
+                                  prop,
+                                  -1
+                                )
+                              }
+                              className="rounded-xl border border-[#cfd8d2] bg-white px-3 py-1.5 text-sm font-bold text-[#354f40]"
+                            >
+                              -
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                adjustPreviewField(
+                                  item.key as "deceasedDisplayName" | "region" | "deathDateHeader",
+                                  prop,
+                                  1
+                                )
+                              }
+                              className="rounded-xl border border-[#cfd8d2] bg-white px-3 py-1.5 text-sm font-bold text-[#354f40]"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-3xl border border-[#dfe6e2] bg-white p-2">
+                <PdfDocument
+                file={N1_TEMPLATE_PDF_PATH}
+                loading={
+                  <div className="rounded-2xl border border-[#e1e6e3] bg-white px-4 py-6 text-sm font-semibold text-[#6a736d]">
+                    جاري تحميل النموذج الرسمي...
+                  </div>
+                }
+                onLoadSuccess={({ numPages }) => {
+                  setPdfPages(numPages)
+                  setPdfError("")
+                }}
+                onLoadError={() => {
+                  setPdfError("تعذر تحميل النموذج الرسمي داخل الصفحة.")
+                }}
+              >
+                <div className="overflow-auto rounded-2xl border border-[#e1e6e3] bg-white p-2">
+                  <p className="mb-2 text-sm font-bold text-[#2f4639]">الصفحة {activePdfPage}</p>
+                  <div className="mx-auto w-fit">
+                    <div className="relative">
+                      <PdfPage
+                        pageNumber={activePdfPage}
+                        width={580}
+                        renderTextLayer={false}
+                        renderAnnotationLayer={false}
+                      />
+
+                      {activePdfPage === 1 ? (
+                        <TemplateOverlay\n                          previewWidth={n1Template.previewWidth}\n                          selectedFieldId={selectedPreviewFieldId}\n                          onSelectField={setSelectedPreviewFieldId}\n                          fields={
+                            n1Template.pages
+                              .find((page) => page.page === 1)
+                              ?.fields.map((field) => {
+                                const rawValue = getValueByPath(draft, field.key)
+                                const value =
+                                  field.key === "meta.deceasedDisplayName" && !rawValue.trim()
+                                    ? [draft.deceased.firstName, draft.deceased.lastName]
+                                        .filter(Boolean)
+                                        .join(" ")
+                                    : field.key === "meta.deathDateHeader" && !rawValue.trim()
+                                      ? draft.deceased.dateOfDeath
+                                      : rawValue
+
+                                const override =
+                                  field.key === "meta.deceasedDisplayName"
+                                    ? previewFieldOverrides.deceasedDisplayName
+                                    : field.key === "meta.region"
+                                      ? previewFieldOverrides.region
+                                      : field.key === "meta.deathDateHeader"
+                                        ? previewFieldOverrides.deathDateHeader
+                                        : null
+
+                                return {
+                                  ...field,
+                                  ...(override ?? {}),
+                                  value,
+                                }
+                              }) ?? []
+                          }
+                        />
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              </PdfDocument>
+
+              {pdfError ? (
+                <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
+                  {pdfError}
+                </div>
+              ) : null}
+
+              {pdfPages ? (
+                <div className="mt-3 rounded-2xl border border-[#dfe6e2] bg-[#f9fbfa] px-4 py-3 text-sm font-semibold text-[#6a736d]">
+                  عدد صفحات النموذج الرسمي: {pdfPages}
+                </div>
+              ) : null}
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <section className="rounded-3xl border border-[#e3e9e6] bg-[#f8fbf9] p-5 shadow-sm">
+          <SectionHeader
+            title="مراحل خدمة انتقال حصص إرثية"
+            subtitle="مرحلة العمل الحالية هي: التصريح للمالية."
+          />
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {WORKFLOW_STAGES.map((stage, index) => {
+              const isCurrent = index === 1
+
+              return (
+                <div
+                  key={stage}
+                  className={`rounded-2xl border p-4 ${
+                    isCurrent
+                      ? "border-[#354f40] bg-[#eef3ef]"
+                      : "border-[#dfe6e2] bg-white"
+                  }`}
+                >
+                  <p className="text-xs font-semibold text-[#7b8a80]">المرحلة {index + 1}</p>
+                  <p className="mt-1 text-base font-bold text-[#2f4639]">{stage}</p>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      </div>
+    </main>
+  )
+}

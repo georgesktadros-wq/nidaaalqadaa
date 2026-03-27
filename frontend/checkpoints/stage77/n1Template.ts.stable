@@ -1,0 +1,21 @@
+import type { FormTemplateDefinition } from "@/lib/forms/template-engine/types"
+
+export const n1Template: FormTemplateDefinition = {
+  id: "n1",
+  title: "نموذج ن1",
+  pdfPath: "/forms/n1/n1-template.pdf",
+  previewWidth: 580,
+  pages: [
+    {
+      page: 1,
+      width: 580,
+      height: 820,
+      backgroundPdfPageNumber: 1,
+      fields: [
+        { id: "deceased-display-name", key: "meta.deceasedDisplayName", page: 1, x: 277, y: 170, width: 190, fontSize: 13, align: "right", weight: "medium" },
+        { id: "region", key: "meta.region", page: 1, x: 276, y: 206, width: 190, fontSize: 11, align: "right", weight: "medium" },
+        { id: "death-date-header", key: "meta.deathDateHeader", page: 1, x: 278, y: 242, width: 190, fontSize: 11, align: "right", weight: "medium" }
+      ],
+    },
+  ],
+}

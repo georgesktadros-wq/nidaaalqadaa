@@ -1,0 +1,166 @@
+import { PDFDocument } from "pdf-lib"
+
+export type N1PdfDraft = {
+  meta: {
+    deceasedDisplayName: string
+  }
+  deceased: {
+    firstName: string
+    lastName: string
+  }
+}
+
+function normalizeText(value: string) {
+  return value.trim()
+}
+
+function getDeceasedName(draft: N1PdfDraft) {
+  const explicitName = normalizeText(draft.meta.deceasedDisplayName)
+  if (explicitName) return explicitName
+
+  return normalizeText(
+    `${draft.deceased.firstName} ${draft.deceased.lastName}`.trim()
+  )
+}
+
+function ensureBrowserCanvas() {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    throw new Error("Canvas rendering is only available in the browser.")
+  }
+}
+
+function createArabicTextPngDataUrl(text: string, fontSize = 28) {
+  ensureBrowserCanvas()
+
+  const paddingX = 24
+  const paddingY = 16
+
+  const canvas = document.createElement("canvas")
+  const context = canvas.getContext("2d")
+
+  if (!context) {
+    throw new Error("Failed to create canvas context.")
+  }
+
+  context.font = `700 ${fontSize}px Arial`
+  const metrics = context.measureText(text)
+  const textWidth = Math.ceil(metrics.width)
+
+  canvas.width = textWidth + paddingX * 2
+  canvas.height = fontSize + paddingY * 2
+
+  const finalContext = canvas.getContext("2d")
+
+  if (!finalContext) {
+    throw new Error("Failed to create final canvas context.")
+  }
+
+  finalContext.clearRect(0, 0, canvas.width, canvas.height)
+  finalContext.direction = "rtl"
+  finalContext.textAlign = "right"
+  finalContext.textBaseline = "middle"
+  finalContext.font = `700 ${fontSize}px Arial`
+  finalContext.fillStyle = "#000000"
+
+  finalContext.fillText(
+    text,
+    canvas.width - paddingX,
+    canvas.height / 2 + 1
+  )
+
+  return canvas.toDataURL("image/png")
+}
+
+async function embedArabicTextAsImage(options: {
+  pdfDoc: PDFDocument
+  page: PDFDocument["getPages"][number]
+  text: string
+  x: number
+  y: number
+  width: number
+  fontSize?: number
+}) {
+  const { pdfDoc, page, text, x, y, width, fontSize = 28 } = options
+
+  const normalized = normalizeText(text)
+  if (!normalized) return
+
+  const pngDataUrl = createArabicTextPngDataUrl(normalized, fontSize)
+  const pngImage = await pdfDoc.embedPng(pngDataUrl)
+
+  const scale = width / pngImage.width
+  const imageWidth = pngImage.width * scale
+  const imageHeight = pngImage.height * scale
+
+  page.drawImage(pngImage, {
+    x,
+    y,
+    width: imageWidth,
+    height: imageHeight,
+  })
+}
+
+export async function inspectN1PdfFields(templateBytes: ArrayBuffer) {
+  const pdfDoc = await PDFDocument.load(templateBytes)
+  const form = pdfDoc.getForm()
+  const fields = form.getFields()
+
+  return fields.map((field, index) => {
+    const fieldName = field.getName()
+    const fieldType = field.constructor.name
+
+    return {
+      index: index + 1,
+      name: fieldName,
+      type: fieldType,
+    }
+  })
+}
+
+export async function buildN1Pdf(
+  templateBytes: ArrayBuffer,
+  draft: N1PdfDraft
+) {
+  const pdfDoc = await PDFDocument.load(templateBytes)
+  const form = pdfDoc.getForm()
+  const fields = form.getFields()
+
+  const pages = pdfDoc.getPages()
+  const page1 = pages[0]
+
+  if (!page1) {
+    throw new Error("N1 template is missing page 1.")
+  }
+
+  const deceasedName = getDeceasedName(draft)
+
+  if (fields.length > 0) {
+    const matchingField = fields.find((field) =>
+      field
+        .getName()
+        .toLowerCase()
+        .includes("deceased")
+    )
+
+    if (matchingField && "setText" in matchingField) {
+      ;(matchingField as { setText: (value: string) => void }).setText(
+        deceasedName
+      )
+      return await pdfDoc.save()
+    }
+  }
+
+  if (deceasedName) {
+    await embedArabicTextAsImage({
+      pdfDoc,
+      page: page1,
+      text: deceasedName,
+      x: 470,
+      y: 522,
+      width: 150,
+      fontSize: 18,
+    })
+  }
+
+  return await pdfDoc.save()
+}

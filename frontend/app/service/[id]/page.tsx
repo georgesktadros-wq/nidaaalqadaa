@@ -1,114 +1,105 @@
 import Link from "next/link";
-import { services } from "../../../data/services";
-import { library } from "../../../data/library";
-import { encyclopedia } from "../../../data/encyclopedia";
+import { servicesData } from "../../../data/services/servicesData";
 
-export default async function ServicePage({
+export default async function ServiceDetailsPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
 
-  const service = services.find((item) => item.id === id);
+  const service = servicesData
+    .flatMap((category) => category.items)
+    .find((item) => item.id === id);
 
   if (!service) {
     return (
-      <main style={{ padding: "40px", fontFamily: "Arial" }}>
-        <h1>الخدمة غير موجودة</h1>
+      <main
+        dir="rtl"
+        style={{
+          minHeight: "100vh",
+          padding: "40px",
+          background: "#020617",
+          fontFamily: "Arial",
+          color: "#e5e7eb",
+        }}
+      >
+        <div style={{ maxWidth: "800px", margin: "0 auto" }}>
+          <Link href="/services" style={{ color: "#cabb9f" }}>
+            العودة إلى الخدمات
+          </Link>
 
-        <Link href="/">
-          <button style={{ marginTop: "20px" }}>
-            ← رجوع — Retour — Back
-          </button>
-        </Link>
+          <h1 style={{ marginTop: "20px" }}>
+            الخدمة غير موجودة
+          </h1>
+        </div>
       </main>
     );
   }
 
-  const relatedLaws = library.filter((item) =>
-    service.related_laws.includes(item.id)
-  );
-
-  const relatedTerms = encyclopedia.filter((item) =>
-    service.related_terms.includes(item.id)
-  );
-
   return (
     <main
+      dir="rtl"
       style={{
+        minHeight: "100vh",
         padding: "40px",
+        background: "#020617",
         fontFamily: "Arial",
-        maxWidth: "900px",
-        margin: "0 auto",
+        color: "#e5e7eb",
       }}
     >
-      <Link href="/">
-        <button style={{ marginBottom: "20px" }}>
-          ← رجوع — Retour — Back
-        </button>
-      </Link>
+      <div style={{ maxWidth: "800px", margin: "0 auto" }}>
+        <Link
+          href="/services"
+          style={{
+            color: "#cabb9f",
+            textDecoration: "none",
+            fontWeight: "bold",
+          }}
+        >
+          العودة إلى الخدمات
+        </Link>
 
-      <h1>{service.title_ar}</h1>
-      <h3>{service.title_fr}</h3>
-      <h3>{service.title_en}</h3>
+        <h1 style={{ marginTop: "20px", fontSize: "28px" }}>
+          {service.title}
+        </h1>
 
-      <p style={{ marginTop: "20px" }}>{service.summary_ar}</p>
+        <div
+          style={{
+            marginTop: "20px",
+            background: "#0f172a",
+            border: "1px solid #1f2937",
+            borderRadius: "16px",
+            padding: "20px",
+            lineHeight: "1.8",
+          }}
+        >
+          هذه صفحة مخصصة لهذه الخدمة.
+          <br />
+          لاحقًا ستحتوي على:
+          <br />- الشرح القانوني
+          <br />- المستندات المطلوبة
+          <br />- الخطوات
+          <br />- النماذج
+        </div>
 
-      <h2 style={{ marginTop: "30px" }}>خطوات المعاملة</h2>
-      <ol>
-        {service.steps_ar.map((step, index) => (
-          <li key={index}>{step}</li>
-        ))}
-      </ol>
-
-      <h2 style={{ marginTop: "30px" }}>المستندات المطلوبة</h2>
-      <ul>
-        {service.documents_ar.map((doc, index) => (
-          <li key={index}>{doc}</li>
-        ))}
-      </ul>
-
-      <h2 style={{ marginTop: "30px" }}>المصدر القانوني</h2>
-      <ul>
-        {service.legal_basis_ar.map((law, index) => (
-          <li key={index}>{law}</li>
-        ))}
-      </ul>
-
-      {(relatedLaws.length > 0 || relatedTerms.length > 0) && (
-        <section style={{ marginTop: "40px" }}>
-          <h2>روابط معرفية</h2>
-        </section>
-      )}
-
-      {relatedLaws.length > 0 && (
-        <section style={{ marginTop: "20px" }}>
-          <h2>المراجع القانونية المرتبطة</h2>
-
-          {relatedLaws.map((item) => (
-            <div key={item.id} style={{ marginBottom: "12px" }}>
-              <Link href={`/library/${item.id}`}>
-                {item.title_ar} — {item.title_en}
-              </Link>
-            </div>
-          ))}
-        </section>
-      )}
-
-      {relatedTerms.length > 0 && (
-        <section style={{ marginTop: "20px" }}>
-          <h2>المصطلحات المرتبطة</h2>
-
-          {relatedTerms.map((item) => (
-            <div key={item.id} style={{ marginBottom: "12px" }}>
-              <Link href={`/encyclopedia/${item.id}`}>
-                {item.title_ar} — {item.title_en}
-              </Link>
-            </div>
-          ))}
-        </section>
-      )}
+        <div style={{ marginTop: "20px" }}>
+          <Link
+            href={`/lawyer-house/matters/new?service=${service.id}`}
+            style={{
+              display: "inline-block",
+              background: "#354f40",
+              color: "#ffffff",
+              padding: "12px 18px",
+              borderRadius: "10px",
+              fontWeight: "bold",
+              textDecoration: "none",
+            }}
+          >
+            تنفيذ هذه الخدمة داخل بيت المحامي
+          </Link>
+        </div>
+      </div>
     </main>
   );
 }
